@@ -10,7 +10,7 @@ from core.models import (
     Task, TaskComment, Customer, ChatSession, ChatContextSnapshot, ChatRun, ChatGeneratedDraft,
     CaseExchange, CaseExchangeFollowup, CaseExchangeReplyQuickpart,
 )
-from core.reports_engine import render_report_html
+from core.reports_engine import render_report_html, safe_report_url_fetcher
 from core.services_chat_posting import post_generated_draft
 
 from core.serializers import (
@@ -56,6 +56,20 @@ class SampleReportTemplateTests(SimpleTestCase):
 
 
 class MarkdownContentTests(SimpleTestCase):
+    def test_pdf_accepts_inline_resources_and_blocks_external_resources(self):
+        from weasyprint import CSS, HTML
+
+        fetcher = safe_report_url_fetcher()
+        response = fetcher.fetch("data:text/plain,Doko")
+        self.addCleanup(response.close)
+        self.assertEqual(response.read(), b"Doko")
+        for url in ("file:///tmp/report.txt", "https://example.invalid/report.css"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                fetcher.fetch(url)
+        stylesheet = CSS(url="data:text/css,p%7Bcolor%3Ared%7D", url_fetcher=fetcher)
+        pdf = HTML(string="<p>Doko</p>", url_fetcher=fetcher).write_pdf(stylesheets=[stylesheet])
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+
     def test_case_comment_exposes_read_only_author_avatar(self):
         from core.models import UserProfile
 

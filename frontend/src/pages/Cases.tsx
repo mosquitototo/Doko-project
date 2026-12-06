@@ -15,6 +15,7 @@ import { fetchUsersLite, type UserLite } from "../api/usersLite";
 import SeverityBadge from "../components/ui/SeverityBadge";
 import ClassificationBadge from "../components/ui/ClassificationBadge";
 import OutcomeBadge from "../components/ui/OutcomeBadge";
+import { outcomeOptions, statusOptions as editableStatusOptions } from "../components/cases/detail/utils";
 import { useToast } from "../components/ui/toast";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import {
@@ -300,6 +301,9 @@ export default function Tickets() {
   const [editSeverity, setEditSeverity] = useState<string>("");
   const [editClassification, setEditClassification] = useState<string>("");
   const [editOwnerId, setEditOwnerId] = useState<string>("");
+  const [editStatus, setEditStatus] = useState<string>("");
+  const [editOutcome, setEditOutcome] = useState<string>("");
+  const editIncludesArchived = editUI?.ids.some(id => items.some(item => item.id === id && (item.archived_at || item.status === "archived")));
 
   function openEdit(ids: string[]) {
     const rows = items.filter(item => ids.includes(item.id));
@@ -313,12 +317,16 @@ export default function Tickets() {
       severity: common(item => item.severity),
       classification: common(item => item.classification),
       owner_id: common(item => item.owner_id_read ?? item.owner_id ?? item.owner, "__NULL__"),
+      status: common(item => item.status),
+      outcome: common(item => item.outcome),
     };
     editInitial.current = values;
     setEditCustomer(values.customer);
     setEditSeverity(values.severity);
     setEditClassification(values.classification);
     setEditOwnerId(values.owner_id);
+    setEditStatus(values.status);
+    setEditOutcome(values.outcome);
     setEditUI({ ids });
   }
 
@@ -1284,6 +1292,33 @@ export default function Tickets() {
               </select>
             </div>
 
+            <div className="grid gap-1">
+              <FieldLabel>Status</FieldLabel>
+              <select
+                className="h-10 w-full rounded-2xl border border-border bg-card px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value)}
+                disabled={busyBulkAction || editIncludesArchived}
+              >
+                <option value="">— no change</option>
+                {editStatus === "archived" ? <option value="archived" disabled>Archived</option> : null}
+                {editableStatusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+
+            <div className="grid gap-1">
+              <FieldLabel>Outcome</FieldLabel>
+              <select
+                className="h-10 w-full rounded-2xl border border-border bg-card px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
+                value={editOutcome}
+                onChange={(e) => setEditOutcome(e.target.value)}
+                disabled={busyBulkAction}
+              >
+                <option value="">— no change</option>
+                {outcomeOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+
             <div className="sm:col-span-2 text-[11px] text-muted-foreground">
               “no change” leaves the field as-is. “clear” removes the value.
             </div>
@@ -1294,7 +1329,7 @@ export default function Tickets() {
           setEditUI(null);
         }}
         onConfirm={async () => {
-          if (!editUI || busyBulkAction) return;
+          if (!editUI || busyBulkAction || !canUpdateCase) return;
 
           const ids = editUI.ids || [];
           if (ids.length === 0) return;
@@ -1306,11 +1341,13 @@ export default function Tickets() {
 
           if (editSeverity !== "") payload.severity = editSeverity;
           if (editClassification !== "") payload.classification = editClassification;
+          if (editStatus !== "" && !editIncludesArchived) payload.status = editStatus;
+          if (editOutcome !== "") payload.outcome = editOutcome;
 
           if (editOwnerId === "__NULL__") payload.owner_id = null;
           else if (editOwnerId !== "") payload.owner_id = Number(editOwnerId);
 
-          const currentValues: Record<string, string> = { customer: editCustomer, severity: editSeverity, classification: editClassification, owner_id: editOwnerId };
+          const currentValues: Record<string, string> = { customer: editCustomer, severity: editSeverity, classification: editClassification, owner_id: editOwnerId, status: editStatus, outcome: editOutcome };
           for (const key of Object.keys(payload)) {
             if (currentValues[key] === editInitial.current[key]) delete payload[key];
           }

@@ -537,6 +537,10 @@ export default function MarkdownEditor(props: Props) {
           color: hsl(var(--foreground)) !important;
         }
 
+        .dark .markdown-editor [contenteditable="true"] code:not(pre code) > strong {
+          background-color: transparent;
+        }
+
         .markdown-editor pre code,
         .markdown-editor .cm-content {
           background: transparent !important;

@@ -26,7 +26,7 @@ import {
   type SeverityItem,
   type ClassificationItem,
 } from "../api/dataModels";
-import { listCustomers, type Customer } from "../api/settingsCustomers";
+import { listCustomers, listCustomerScopes, type Customer, type CustomerScopeOption } from "../api/settingsCustomers";
 import {
   OpenCloseToggleButton,
   OpenInProgressCloseToggleButton,
@@ -52,6 +52,7 @@ import MultiSelectCombobox, {
 import SelectField from "../components/ui/SelectField";
 import { pageAfterDeletion } from "../utils/pagination";
 import { readListFilters, saveListFilters } from "../utils/listViewSession";
+import { selectCustomerScope } from "../utils/customerScopeSelection";
 
 function formatDate(iso: string) {
   try {
@@ -341,6 +342,12 @@ export default function Alerts() {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const customersArr = useMemo(() => asArray<Customer>(customers), [customers]);
+  const [customerScopes, setCustomerScopes] = useState<CustomerScopeOption[]>([]);
+
+  useEffect(() => {
+    if (!canUpdate) return;
+    listCustomerScopes().then(setCustomerScopes).catch(() => setCustomerScopes([]));
+  }, [canUpdate]);
 
   const [confirmMixedCustomers, setConfirmMixedCustomers] = useState<{
     ids: string[];
@@ -691,11 +698,11 @@ export default function Alerts() {
     });
   };
 
-  async function changeAlertField(id: string, field: "status" | "severity" | "outcome", value: string) {
+  async function changeAlertField(id: string, field: "status" | "severity" | "outcome" | "classification" | "customer", value: string) {
     if (!canUpdate || busyAction) return;
     setBusyAction(true);
     try {
-      await updateAlert(id, { [field]: value });
+      await updateAlert(id, field === "customer" ? selectCustomerScope(value || null) : { [field]: value });
       push({ kind: "success", title: "Alert updated" });
       setSelected({});
       await refreshAlertsPage();
@@ -870,6 +877,13 @@ export default function Alerts() {
         .map((c) => ({ value: String(c.id), label: c.name })),
     [customersArr]
   );
+
+  const editCustomerOptions = useMemo(() => [
+    { value: "", label: "No customer" },
+    ...customerScopes.filter(item => item.is_active)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(item => ({ value: item.id, label: item.name })),
+  ], [customerScopes]);
 
   const statusDropdownOptions = useMemo<MultiSelectComboboxOption[]>(
     () => [
@@ -1353,9 +1367,7 @@ export default function Alerts() {
 
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                               <SlaBadge state={(a as any).sla_state} />
-                              <ClassificationBadge
-                                value={a.classification ?? undefined}
-                              />
+                              <InlineEditableBadge portal value={a.classification ?? ""} options={clsDropdownOptions} disabled={busyAction || !canUpdate} ariaLabel="Change classification" display={<ClassificationBadge value={a.classification} />} onChange={value => changeAlertField(a.id, "classification", value)} />
                             </div>
 
                             <div className="mt-2 mr-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -1378,10 +1390,20 @@ export default function Alerts() {
                             ) : null}
                           </div>
 
-                          <div className="min-w-0 text-xs text-muted-foreground">
-                            <div className="truncate" title={a.customer_name || ""}>
-                              {a.customer_name || customerLabelMap.get(String(a.customer ?? "")) || "—"}
-                            </div>
+                          <div className="min-w-0 [&>div]:max-w-full [&>div>button]:min-w-0">
+                            <InlineEditableBadge
+                              portal
+                              value={String(a.customer ?? "")}
+                              options={editCustomerOptions}
+                              disabled={busyAction || !canUpdate}
+                              ariaLabel="Change customer"
+                              display={
+                                <span className="truncate rounded-full border border-border bg-background px-3 py-1 text-xs font-medium text-foreground shadow-sm">
+                                  {a.customer_name || customerLabelMap.get(String(a.customer ?? "")) || "No customer"}
+                                </span>
+                              }
+                              onChange={value => changeAlertField(a.id, "customer", value)}
+                            />
                           </div>
 
                           <div className="flex">

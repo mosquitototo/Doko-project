@@ -244,7 +244,7 @@ export default function Tasks() {
     const mineItemsArr = useMemo(() => (Array.isArray(mineItems) ? mineItems : []), [mineItems]);
     const allItemsArr = useMemo(() => (Array.isArray(allItems) ? allItems : []), [allItems]);
 
-    const [status, setStatus] = useState<string[]>(initialFilters.status ?? []);
+    const [status, setStatus] = useState<string[]>(initialFilters.status ?? ["to_do", "in_progress"]);
     const [priority, setPriority] = useState<string[]>(initialFilters.priority ?? []);
     const [owner, setOwner] = useState<string[]>(initialFilters.owner ?? []);
     const [customer, setCustomer] = useState<string[]>(initialFilters.customer ?? []);

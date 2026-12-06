@@ -5,7 +5,7 @@ billiard==4.2.4
 bleach==6.4.0
 brotli==1.2.1
 celery==5.6.3
-certifi==2026.7.22
+certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.1
 click==8.4.2
@@ -16,12 +16,12 @@ coverage==7.15.4
 cryptography==50.0.0
 cssselect2==0.9.0
 decorator==5.3.1
-Django==6.0.8
+Django==6.0.11
 django-cors-headers==4.9.0
 django-csp==3.7
 django-filter==24.3
 django-rest-knox==5.0.4
-djangorestframework==3.16.1
+djangorestframework==3.18.3
 executing==2.2.1
 fonttools==4.63.0
 gunicorn==26.0.0
@@ -35,7 +35,7 @@ matplotlib-inline==0.2.2
 packaging==26.3
 parso==0.8.7
 pexpect==4.9.0
-pillow==12.3.0
+pillow==13.0.0
 prompt_toolkit==3.0.53
 psycopg==3.3.4
 psycopg-binary==3.3.4
@@ -58,9 +58,9 @@ traitlets==5.16.1
 typing_extensions==4.16.0
 tzdata==2026.3
 tzlocal==5.4.4
-urllib3==2.7.0
+urllib3==2.8.0
 vine==5.1.0
 wcwidth==0.8.2
-weasyprint==69.0
+weasyprint==70.0
 webencodings==0.6.1
 zopfli==0.4.3

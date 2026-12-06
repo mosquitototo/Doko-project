@@ -145,6 +145,10 @@ function MarkdownReadOnly(props: Props) {
           color: inherit;
         }
 
+        .dark .markdown-rendered-content [contenteditable="false"] code:not(pre code) > strong {
+          background-color: transparent;
+        }
+
         .markdown-editor .mdxeditor-toolbar {
           opacity: 0;
           transition: opacity 120ms ease;

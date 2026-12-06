@@ -3876,8 +3876,9 @@ class CaseReportGenerateView(APIView):
 
         from weasyprint import HTML, CSS
 
-        pdf_bytes = HTML(string=rendered_html, url_fetcher=safe_report_url_fetcher).write_pdf(
-            stylesheets=[CSS(string=tpl.css or "", url_fetcher=safe_report_url_fetcher)]
+        url_fetcher = safe_report_url_fetcher()
+        pdf_bytes = HTML(string=rendered_html, url_fetcher=url_fetcher).write_pdf(
+            stylesheets=[CSS(string=tpl.css or "", url_fetcher=url_fetcher)]
         )
 
         rep = ReportInstance.objects.create(
