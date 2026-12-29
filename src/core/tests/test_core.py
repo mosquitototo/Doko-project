@@ -1943,6 +1943,7 @@ class DokoSecurityAndFunctionTests(APITestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, "completed")
         self.assertEqual(run.response_text, "Normal answer")
+        self.assertIn("plain text", _generate.call_args.kwargs["system_prompt"])
         select_template.assert_not_called()
 
     def test_catbot_rejects_a_second_active_run_for_the_same_session(self):

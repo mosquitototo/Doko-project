@@ -1,0 +1,115 @@
+:is(.markdown-editor, .markdown-rendered-content) blockquote {
+  border-inline-start: 3px solid hsl(var(--border));
+  padding-inline-start: 1rem;
+  color: hsl(var(--muted-foreground));
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) li {
+  display: list-item;
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) li > p {
+  margin: 0;
+}
+
+.markdown-rendered-content li.task-list-item {
+  list-style-type: none;
+  margin-left: -1rem;
+}
+
+.markdown-rendered-content li.task-list-item:has(> input:checked, > p:first-child > input:checked) {
+  text-decoration: line-through;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ul ul {
+  list-style-type: circle;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ul ul ul {
+  list-style-type: square;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ol ol {
+  list-style-type: lower-alpha;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) ol ol ol {
+  list-style-type: lower-roman;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) h1 {
+  display: block;
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  margin-top: 1rem;
+  margin-bottom: 0.75rem;
+  color: hsl(var(--foreground));
+}
+
+:is(.markdown-editor, .markdown-rendered-content) h2 {
+  display: block;
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 700;
+  margin-top: 0.875rem;
+  margin-bottom: 0.625rem;
+  color: hsl(var(--foreground));
+}
+
+:is(.markdown-editor, .markdown-rendered-content) h3 {
+  display: block;
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 650;
+  margin-top: 0.75rem;
+  margin-bottom: 0.5rem;
+  color: hsl(var(--foreground));
+}
+
+:is(.markdown-editor, .markdown-rendered-content) :is(h4, h5, h6) {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 650;
+  margin-top: 0.625rem;
+  margin-bottom: 0.375rem;
+  color: hsl(var(--foreground));
+}
+
+:is(.markdown-editor, .markdown-rendered-content) :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) a {
+  color: hsl(var(--primary)) !important;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) a:hover {
+  color: hsl(var(--primary)) !important;
+  text-decoration-thickness: 2px;
+}
+
+:is(.markdown-editor, .markdown-rendered-content) a code {
+  color: hsl(var(--primary)) !important;
+}

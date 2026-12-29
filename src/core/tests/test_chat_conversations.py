@@ -21,6 +21,18 @@ class PersonalConversationTests(APITestCase):
     def detail(self, session=None):
         return f"/api/chat/sessions/{(session or self.session).pk}"
 
+    def test_drawer_resumes_only_the_current_personal_thread_even_after_many_chats(self):
+        thread = ChatSession.objects.create(user=self.user, surface="contextual", page_type="global", client_tab_id="tab")
+        for i in range(55):
+            ChatSession.objects.create(user=self.user, surface="dedicated", client_tab_id="tab")
+        ChatSession.objects.create(user=self.other, surface="contextual", page_type="global", client_tab_id="tab")
+        ChatSession.objects.create(user=self.user, surface="contextual", page_type="alert", object_id="123", client_tab_id="tab")
+        url = "/api/chat/sessions?surface=contextual&client_tab_id="
+        self.assertEqual(self.client.get(url + "new-login").data, [])
+        self.assertEqual([x["id"] for x in self.client.get(url + "tab").data], [str(thread.pk)])
+        cleared = self.client.post(f"{self.detail(thread)}/clear", {}, format="json")
+        self.assertEqual(self.client.get(url + "tab").data, [cleared.data])
+
     def make_run(self, state="completed"):
         snapshot = ChatContextSnapshot.objects.create(session=self.session, user=self.user)
         return ChatRun.objects.create(session=self.session, snapshot=snapshot, user=self.user, provider=self.provider, request_id=str(uuid4()), client_tab_id="tab", status=state)

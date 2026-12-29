@@ -624,8 +624,10 @@ def _refresh_run_or_raise_cancelled(run: ChatRun) -> ChatRun:
     return run
 
 
-def _build_system_prompt(provider: AIProvider, template: InvestigationTemplate | None = None) -> str:
+def _build_system_prompt(provider: AIProvider, template: InvestigationTemplate | None = None, *, catbot: bool = False) -> str:
     parts = [BASE_SYSTEM_PROMPT]
+    if catbot:
+        parts.append("Show URLs in full as plain text or inline code, never as Markdown links with a custom label.")
 
     default_system_prompt = getattr(provider, "default_system_prompt", "") or ""
     if default_system_prompt.strip():
@@ -875,7 +877,7 @@ def _publish_action_result_message(action: ChatActionRun) -> None:
 
     try:
         answer = service.generate(
-            system_prompt=_build_system_prompt(action.run.provider, action.template),
+            system_prompt=_build_system_prompt(action.run.provider, action.template, catbot=True),
             user_prompt=summary_prompt,
         )
     except Exception as exc:
@@ -1077,7 +1079,10 @@ def create_chat_run(
         session=session,
         role="user",
         content=message,
-        metadata={"request_id": request_id},
+        metadata=(
+            {"request_id": request_id, "page_type": page_type, "object_id": object_id}
+            if session.surface == "contextual" else {"request_id": request_id}
+        ),
     )
 
     provider = AIProvider.objects.filter(is_enabled=True, is_default=True).first()
@@ -1338,7 +1343,7 @@ def execute_chat_run(run: ChatRun) -> ChatRun:
                 "Explain the result clearly to the analyst.\n"
             )
             answer = service.generate(
-                system_prompt=_build_system_prompt(run.provider, template),
+                system_prompt=_build_system_prompt(run.provider, template, catbot=True),
                 user_prompt=_format_prompt(
                     run.snapshot.context_payload,
                     run.prompt,
@@ -1378,6 +1383,7 @@ def execute_chat_run(run: ChatRun) -> ChatRun:
                 system_prompt=_build_system_prompt(
                     run.provider,
                     template,
+                    catbot=True,
                 ),
                 user_prompt=(
                     _format_prompt(

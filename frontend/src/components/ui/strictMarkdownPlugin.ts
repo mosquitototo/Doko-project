@@ -5,8 +5,8 @@ import {
   insertMarkdown$,
   realmPlugin,
 } from "@mdxeditor/editor";
-import { $createParagraphNode, $createTextNode, $isRootOrShadowRoot, COMMAND_PRIORITY_HIGH, PASTE_COMMAND } from "lexical";
-import { markdownForMdxEditor, markdownSyntaxPolicy } from "./markdownForEditor";
+import { $createParagraphNode, $createTextNode, $getSelection, $isRootOrShadowRoot, COMMAND_PRIORITY_HIGH, PASTE_COMMAND } from "lexical";
+import { prepareMarkdown, markdownSyntaxPolicy } from "./markdownForEditor";
 import { registerMarkdownEditorPolicy } from "./markdownEditorPolicy";
 
 export const strictMarkdownPlugin = realmPlugin({
@@ -26,7 +26,9 @@ export const strictMarkdownPlugin = realmPlugin({
         const text = event.clipboardData.getData("text/plain") || event.clipboardData.getData("text/html");
         if (!text) return false;
         event.preventDefault();
-        realm.pub(insertMarkdown$, markdownForMdxEditor(text));
+        const markdown = prepareMarkdown(text);
+        if (markdown === null) $getSelection()?.insertRawText(text);
+        else realm.pub(insertMarkdown$, markdown);
         return true;
       }, COMMAND_PRIORITY_HIGH);
       return () => {

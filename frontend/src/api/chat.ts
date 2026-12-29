@@ -58,6 +58,20 @@ export function orderChatMessages(messages: ChatMessage[]): ChatMessage[] {
   return ordered;
 }
 
+export function withChatResponse(messages: ChatMessage[], run: ChatRun | null): ChatMessage[] {
+  if (run?.status !== "completed" || !run.response_text || messages.some(message =>
+    message.role === "assistant" && message.metadata?.run_id === run.id &&
+    message.metadata.message_kind !== "cancel_progress"
+  )) return messages;
+  return [...messages, {
+    id: `run-${run.id}`,
+    role: "assistant",
+    content: run.response_text,
+    created_at: run.completed_at || run.created_at || new Date().toISOString(),
+    metadata: { run_id: run.id, request_id: run.request_id },
+  }];
+}
+
 export type ChatDraft = {
   id: string;
   target_type: "case_comment" | "alert_comment" | "hunt_note";
@@ -159,9 +173,17 @@ function unwrapList<T>(data: unknown): T[] {
   return [];
 }
 
-export async function listChatSessions(): Promise<ChatSession[]> {
-  const { data } = await api.get("/api/chat/sessions");
-  return unwrapList<ChatSession>(data);
+export async function getDrawerSession(clientTabId: string): Promise<ChatSession> {
+  const { data } = await api.get("/api/chat/sessions", {
+    params: { surface: "contextual", client_tab_id: clientTabId },
+  });
+  const existing = unwrapList<ChatSession>(data).find(item =>
+    item.surface === "contextual" && item.client_tab_id === clientTabId &&
+    item.page_type === "global" && !item.object_id && !item.customer_id
+  );
+  return existing ?? createChatSession({
+    title: "Assistant", surface: "contextual", page_type: "global", client_tab_id: clientTabId,
+  });
 }
 
 export async function listDedicatedChatSessions(offset = 0): Promise<{ results: ChatSession[]; next_offset: number | null }> {
@@ -224,8 +246,8 @@ export async function createChatRun(sessionId: string, payload: {
   return data;
 }
 
-export async function fetchChatRun(runId: string): Promise<ChatRun> {
-  const { data } = await api.get(`/api/chat/runs/${runId}`);
+export async function fetchChatRun(runId: string, signal?: AbortSignal): Promise<ChatRun> {
+  const { data } = await api.get(`/api/chat/runs/${runId}`, { signal, timeout: 15000 });
   return data;
 }
 

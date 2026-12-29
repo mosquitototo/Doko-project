@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useToast } from "../ui/toast";
 import {
@@ -7,15 +7,14 @@ import {
   ChatMessage,
   ChatAction,
   createChatRun,
-  createChatSession,
-  fetchChatRun,
+  getDrawerSession,
   cancelChatRun,
-  listChatSessions,
   listChatActions,
   generateDraft,
   postDraft,
   clearChatSession,
   orderChatMessages,
+  withChatResponse,
 } from "../../api/chat";
 import { getClientTabId, makeRequestId } from "../../auth/clientTab";
 import {
@@ -27,7 +26,9 @@ import {
   ExternalLink,
   X,
 } from "../../components/ui/IconButton";
-import ChatMessageContent from "./ChatMessageContent";
+import { useChatRunPolling } from "./useChatRunPolling";
+import { ChatBubble, RunThinkingBlock } from "./ChatMessageContent";
+import { useChatScroll } from "./useChatScroll";
 import ChatCommandMenu from "./ChatCommandMenu";
 
 
@@ -78,7 +79,7 @@ function getContextLabel(pathname: string): string {
 function PollingStatus({ run }: { run: ChatRun | null }) {
   if (!run) return null;
 
-  const label = run.cancel_requested
+  const label = run.cancel_requested && (run.status === "queued" || run.status === "running")
     ? "Cancelling…"
     : run.status === "running" || run.status === "queued"
     ? "Generating…"
@@ -100,34 +101,6 @@ function PollingStatus({ run }: { run: ChatRun | null }) {
   return <div className={`text-xs ${tone}`}>{label}</div>;
 }
 
-function RunThinkingBlock({ run }: { run: ChatRun | null }) {
-  if (!run || !["queued", "running"].includes(run.status)) return null;
-
-  const progress = (run.provider_execution as any)?.ui_progress || {};
-  const label = run.cancel_requested
-    ? "Cancel in progress…"
-    : progress.label || "Thinking…";
-  const preview = String(progress.preview || "").trim();
-
-  return (
-    <div className="flex justify-start">
-      <div className="max-w-[82%] min-w-0">
-        <details className="rounded-[24px] border border-border bg-card px-4 py-3 text-sm shadow-sm">
-          <summary className="cursor-pointer list-none">
-            <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
-              {label}
-            </span>
-          </summary>
-          <div className="mt-3 whitespace-pre-wrap break-words border-t border-border pt-3 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-            {preview || "No preview available. This is not streaming."}
-          </div>
-        </details>
-      </div>
-    </div>
-  );
-}
-
 export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
   const toast = useToast();
   const location = useLocation();
@@ -141,7 +114,8 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
     [location.pathname]
   );
 
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const contextVersion = useRef(0);
+  const loadingSession = useRef<Promise<ChatSession> | null>(null);
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
   const [prompt, setPrompt] = useState("");
   const [run, setRun] = useState<ChatRun | null>(null);
@@ -150,87 +124,47 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
     () => getCurrentContextTab(location.pathname),
     [location.pathname, props.open]
   );
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
   const [postingRunId, setPostingRunId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [chatActions, setChatActions] = useState<ChatAction[]>([]);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [commandActiveIndex, setCommandActiveIndex] = useState(0);
 
-  const displayMessages = useMemo(() => {
-    const baseMessages = [...(activeSession?.messages || [])];
+  const displayMessages = useMemo(
+    () => orderChatMessages(withChatResponse(activeSession?.messages ?? [], run)).slice(-20),
+    [activeSession?.messages, run]
+  );
+  const currentRequests = new Set(displayMessages.filter(message =>
+    message.role === "user" && message.metadata?.page_type === pageType &&
+    message.metadata?.object_id === objectId
+  ).map(message => message.metadata?.request_id));
 
-    if (
-      run?.status === "completed" &&
-      run.response_text &&
-      !baseMessages.some(
-        (message) =>
-          message.role === "assistant" && message.metadata?.run_id === run.id
-      )
-    ) {
-      baseMessages.push({
-        id: `run-${run.id}`,
-        role: "assistant",
-        content: run.response_text,
-        created_at:
-          run.completed_at || run.created_at || new Date().toISOString(),
-        metadata: { run_id: run.id },
-      });
-    }
-
-    return orderChatMessages(baseMessages);
-  }, [activeSession?.messages, run]);
-
+  const scroll = useChatScroll(props.open ? activeSession?.id : undefined, displayMessages.at(-1));
   const isGenerating =
     busy ||
     run?.status === "queued" ||
-    run?.status === "running" ||
-    !!run?.cancel_requested;
+    run?.status === "running";
 
   useEffect(() => {
-    setActiveSession(null);
-    setRun(null);
     setPrompt("");
-    setSessions([]);
-  }, [location.pathname, clientTabId]);
+    setCommandMenuOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open || activeSession) return;
 
+    let disposed = false;
     void (async () => {
       try {
-        const items = await listChatSessions();
-        setSessions(items);
-
-        const matching = items.find(
-          (item) =>
-            item.surface === "contextual" &&
-            item.client_tab_id === clientTabId &&
-            (item.page_type || "") === pageType &&
-            (item.object_id || "") === (objectId || "")
-        );
-
-        if (matching) {
-          setActiveSession(matching);
-          setRun(matching.active_run || null);
-        } else {
-          const created = await createChatSession({
-            title: "Assistant",
-            surface: "contextual",
-            page_type:
-              pageType === "global"
-                ? undefined
-                : (pageType as "dashboard" | "alert" | "case" | "hunt" | "task" | "audit"),
-            object_id: objectId,
-            client_tab_id: clientTabId,
-          });
-
-          setSessions((prev) => [created, ...prev]);
-          setActiveSession(created);
-          setRun(null);
-        }
+        loadingSession.current ??= getDrawerSession(clientTabId);
+        const session = await loadingSession.current;
+        if (disposed) return;
+        loadingSession.current = null;
+        setActiveSession(session);
+        setRun(session.active_run || null);
       } catch (e: any) {
+        if (disposed) return;
+        loadingSession.current = null;
         toast.push({
           kind: "error",
           title: "Assistant",
@@ -238,7 +172,8 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
         });
       }
     })();
-  }, [props.open, clientTabId, pageType, objectId, toast]);
+    return () => { disposed = true; };
+  }, [props.open, activeSession, clientTabId, toast]);
 
 
   useEffect(() => {
@@ -265,68 +200,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
   }, [props.open]);
 
 
-  useEffect(() => {
-    if (!run || (run.status !== "queued" && run.status !== "running")) return;
-
-    let stopped = false;
-    let timer: number | undefined;
-
-    const poll = async () => {
-      try {
-        const refreshed = await fetchChatRun(run.id);
-        if (stopped) return;
-        setRun(refreshed);
-
-        if (
-          refreshed.status === "completed" &&
-          refreshed.response_text
-        ) {
-          setActiveSession((prev) => {
-            if (!prev) return prev;
-
-            const alreadyExists = (prev.messages || []).some(
-              (m) =>
-                m.role === "assistant" && m.metadata?.run_id === refreshed.id
-            );
-            if (alreadyExists) return prev;
-
-            const assistantMessage: ChatMessage = {
-              id: `run-${refreshed.id}`,
-              role: "assistant",
-              content: refreshed.response_text,
-              created_at: refreshed.completed_at || new Date().toISOString(),
-              metadata: {
-                run_id: refreshed.id,
-                request_id: refreshed.request_id,
-              },
-            };
-
-            return {
-              ...prev,
-              messages: [...(prev.messages || []), assistantMessage],
-            };
-          });
-        }
-
-        if (["completed", "failed", "cancelled"].includes(refreshed.status)) {
-          return;
-        }
-      } catch {
-        return;
-      }
-
-      if (!stopped) {
-        timer = window.setTimeout(poll, 1500);
-      }
-    };
-
-    timer = window.setTimeout(poll, 1500);
-
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [run?.id, run?.status]);
+  const trackingError = useChatRunPolling(run, setRun, activeSession?.id, setActiveSession);
 
   useEffect(() => {
     if (!props.open) return;
@@ -340,17 +214,6 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [props.open, props.onClose]);
-
-  useEffect(() => {
-    if (!props.open) return;
-    scrollToBottom();
-  }, [props.open, activeSession?.messages?.length, run?.status]);
-
-  function scrollToBottom() {
-    window.setTimeout(() => {
-      endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-    }, 0);
-  }
 
   async function handleCopy(text: string) {
     try {
@@ -411,7 +274,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
 
     try {
       const cancelled = await cancelChatRun(run.id);
-      setRun(cancelled);
+      setRun(current => current?.id === run.id && (current.status === "queued" || current.status === "running") ? cancelled : current);
     } catch (e: any) {
       toast.push({
         kind: "error",
@@ -473,19 +336,14 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
   async function handleClearConversation() {
     if (!activeSession) return;
 
+    const version = contextVersion.current;
     setClearing(true);
 
     try {
-      const previousSessionId = activeSession.id;
-      const created = await clearChatSession(
-        previousSessionId
-      );
-      setSessions((previous) => [
-        created,
-        ...previous.filter(
-          (session) => session.id !== previousSessionId
-        ),
-      ]);
+      const created = await clearChatSession(activeSession.id);
+      if (version !== contextVersion.current) return;
+      contextVersion.current++;
+      setBusy(false);
 
       setActiveSession(created);
       setRun(null);
@@ -569,8 +427,9 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
   }
 
   async function handleSend() {
-    if (!activeSession || !prompt.trim() || isGenerating) return;
+    if (!activeSession || clearing || !prompt.trim() || isGenerating) return;
 
+    const version = contextVersion.current;
     const message = prompt.trim();
     const requestId = makeRequestId();
     const optimisticMessage: ChatMessage = {
@@ -578,7 +437,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
       role: "user",
       content: message,
       created_at: new Date().toISOString(),
-      metadata: { request_id: requestId },
+      metadata: { request_id: requestId, page_type: pageType, object_id: objectId },
     };
 
     setPrompt("");
@@ -590,7 +449,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
       prev
         ? {
             ...prev,
-            messages: [...(prev.messages || []), optimisticMessage],
+            messages: [...(prev.messages || []).slice(-20), optimisticMessage],
           }
         : prev
     );
@@ -606,8 +465,9 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
         inclusions: [],
       });
 
-      setRun(createdRun);
+      if (version === contextVersion.current) setRun(createdRun);
     } catch (e: any) {
+      if (version !== contextVersion.current) return;
       setActiveSession((prev) =>
         prev
           ? {
@@ -626,22 +486,9 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
         message: e?.message || "Unable to send message",
       });
     } finally {
-      setBusy(false);
+      if (version === contextVersion.current) setBusy(false);
     }
   }
-
-  useEffect(() => {
-    if (!props.open) return;
-
-    const timer = window.setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "end",
-      });
-    }, 30);
-
-    return () => window.clearTimeout(timer);
-  }, [props.open, displayMessages.length, run?.error_message, run?.status]);
 
   if (!props.open) return null;
 
@@ -652,7 +499,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
         onClick={props.onClose}
       />
 
-      <aside className="fixed right-0 top-0 z-50 flex h-screen w-full max-w-[800px] flex-col border-l border-border bg-card/95 shadow-panel backdrop-blur-2xl">
+      <aside className="fixed right-0 top-0 z-50 flex h-dvh w-full max-w-[800px] flex-col border-l border-border bg-card/95 shadow-panel backdrop-blur-2xl">
         <div className="border-b border-border px-5 py-4">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -716,82 +563,59 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
-          <div className="space-y-3 rounded-[28px] border border-border bg-background/60 p-4">
-            {displayMessages.length ? (
-              displayMessages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex ${
-                    message.role === "user" ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  <div className="relative max-w-[82%] min-w-0">
-                    <div
-                      className={[
-                        "min-w-0 overflow-hidden rounded-[24px] px-4 py-3 text-sm shadow-sm",
-                        message.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "border border-border bg-card text-card-foreground",
-                      ].join(" ")}
-                    >
-                      {message.role === "user" ? (
-                        <div className="whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">
-                          {message.content}
-                        </div>
-                      ) : (
-                        <ChatMessageContent html={message.content} />
-                      )}
+        <div className="relative min-h-0 flex-1">
+          <div ref={scroll.scrollRef} onScroll={scroll.onScroll} aria-label="Conversation messages" className="h-full overflow-y-auto overscroll-y-contain px-4 py-3">
+            <div ref={scroll.contentRef} className="space-y-3 rounded-[28px] border border-border bg-background/60 p-3">
+              {displayMessages.length ? (
+                displayMessages.map((message, index) => (
+                  <ChatBubble key={message.id} message={message} last={index === displayMessages.length - 1} contextual>
+                    {message.role === "assistant" ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <CopyButton
+                          iconOnly={true}
+                          title="Copy to clipboard"
+                          onClick={() => void handleCopy(message.content)}
+                          className="h-8 rounded-lg text-xs"
+                        />
 
-                      {message.role === "assistant" ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <CopyButton
+                        {(pageType === "case" ||
+                          pageType === "alert" ||
+                          pageType === "hunt") &&
+                        currentRequests.has(message.metadata?.request_id) &&
+                        typeof message.metadata?.run_id === "string" ? (
+                          <SendButton
                             iconOnly={true}
-                            title="Copy to clipboard"
-                            onClick={() => void handleCopy(message.content)}
+                            title={pageType === "hunt" ? "Add note" : "Post as comment"}
+                            onClick={() =>
+                              void handlePostAssistantMessage(
+                                message.metadata!.run_id as string
+                              )
+                            }
+                            disabled={postingRunId === message.metadata?.run_id}
                             className="h-8 rounded-lg text-xs"
                           />
-
-                          {(pageType === "case" ||
-                            pageType === "alert" ||
-                            pageType === "hunt") &&
-                          typeof message.metadata?.run_id === "string" ? (
-                            <SendButton
-                              iconOnly={true}
-                              title={pageType === "hunt" ? "Add note" : "Post as comment"}
-                              onClick={() =>
-                                void handlePostAssistantMessage(
-                                  message.metadata!.run_id as string
-                                )
-                              }
-                              disabled={postingRunId === message.metadata?.run_id}
-                              className="h-8 rounded-lg text-xs"
-                            />
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </ChatBubble>
+                ))
+              ) : (
+                <div className="rounded-2xl border border-dashed border-border bg-card px-4 py-5 text-xs text-muted-foreground">
+                  Ask anything about the current case, alert, hunt, dashboard or
+                  audit context.
                 </div>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-dashed border-border bg-card px-4 py-5 text-xs text-muted-foreground">
-                Ask anything about the current case, alert, hunt, dashboard or
-                audit context.
-              </div>
-            )}
+              )}
 
-            {isGenerating ? <RunThinkingBlock run={run} /> : null}
+              {trackingError ?? (isGenerating ? <RunThinkingBlock run={run} /> : null)}
 
-            {run?.error_message ? (
-              <div className="rounded-2xl border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                {run.error_message}
-              </div>
-            ) : null}
-
-            <div ref={messagesEndRef} />
-            <div ref={endRef} />
+              {run?.error_message ? (
+                <div className="rounded-2xl border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                  {run.error_message}
+                </div>
+              ) : null}
+            </div>
           </div>
+          {scroll.jumpButton}
         </div>
 
         <div className="border-t border-border px-5 py-4">
@@ -845,7 +669,7 @@ export default function GlobalChatDrawer(props: GlobalChatDrawerProps) {
                 iconOnly={false}
                 type="button"
                 onClick={() => void handleSend()}
-                disabled={isGenerating || !prompt.trim()}
+                disabled={!activeSession || clearing || isGenerating || !prompt.trim()}
                 className="rounded-xl"
                 title={isGenerating ? "Sending..." : "Send"}
               />

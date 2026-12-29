@@ -1,23 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  MDXEditor,
-  codeBlockPlugin,
-  codeMirrorPlugin,
-  headingsPlugin,
-  linkPlugin,
-  linkDialogPlugin,
-  listsPlugin,
-  markdownShortcutPlugin,
-  quotePlugin,
-  tablePlugin,
-  thematicBreakPlugin,
-} from "@mdxeditor/editor";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import Markdown, { type Options } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type {} from "remark-parse";
+import type { Code, Link } from "mdast";
+import { toMarkdown } from "mdast-util-to-markdown";
+import { autoLinkEmailMatcher, autoLinkUrlMatcher, formatUrl } from "@lexical/link";
+import { MDXEditor, linkPlugin, linkDialogPlugin } from "@mdxeditor/editor";
 import "@mdxeditor/editor/style.css";
 import "./markdownCodeBlocks.css";
-import { markdownCodeBlockExtensions } from "./markdownCodeBlocks";
-import { markdownForMdxEditor, shouldOpenMarkdownEditorLink } from "./markdownForEditor";
-import { strictMarkdownPlugin } from "./strictMarkdownPlugin";
-import { markdownLinkActionsPlugin, textLinksPlugin, type MarkdownLinkAction, type MarkdownLinkController } from "./markdownLinks";
+import "./markdownTypography.css";
+import { markdownCodePlugins } from "./markdownCodeBlocks";
+import { prepareMarkdown, markdownSyntaxPolicy, shouldOpenMarkdownEditorLink } from "./markdownForEditor";
+import { markdownLinkActionsPlugin, type MarkdownLinkAction, type MarkdownLinkController } from "./markdownLinks";
 import "./markdownLinks.css";
 
 type Props = {
@@ -28,6 +23,76 @@ type Props = {
   linksAsText?: boolean;
 };
 
+class MarkdownFallback extends Component<{ source: string; children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <div className="whitespace-pre-wrap">{this.props.source}</div> : this.props.children;
+  }
+}
+
+const readOptions: Options = {
+  remarkPlugins: [remarkGfm, function () {
+    this.data().micromarkExtensions?.push(markdownSyntaxPolicy);
+  }],
+  urlTransform: url => /^(?:https?:|mailto:|tel:|sms:|[/.#])/i.test(url) ? url : "about:blank",
+  remarkRehypeOptions: {
+    handlers: {
+      break: () => ({ type: "element", tagName: "br", properties: {}, children: [] }),
+      code: (_, node: Code) => ({
+        type: "element", tagName: "pre", properties: {},
+        children: [{ type: "text", value: toMarkdown(node) }],
+      }),
+      link: (state, node: Link, parent) => {
+        const label = node.children[0];
+        const children = state.all(node);
+        let href = formatUrl(node.url);
+        if (label?.type === "text" && node.position?.start.offset === label.position?.start.offset) {
+          const index = parent?.children.findIndex(child => child === node) ?? -1;
+          const before = parent?.children[index - 1];
+          const after = parent?.children[index + 1];
+          if ((before?.type === "text" && !/[.,;\s]$/.test(before.value)) ||
+              (after?.type === "text" && !/^[.,;\s]/.test(after.value))) return children;
+          const match = autoLinkUrlMatcher(label.value) ?? autoLinkEmailMatcher(label.value);
+          if (!match || match.text !== label.value) return children;
+          href = match.url;
+        }
+        return {
+          type: "element", tagName: "a",
+          properties: { href, title: node.title },
+          children,
+        };
+      },
+    },
+  },
+  components: {
+    input: ({ checked }) => <input type="checkbox" disabled checked={checked} />,
+    pre: ({ children }) => <MDXEditor
+      markdown={String(children)}
+      readOnly
+      suppressHtmlProcessing
+      plugins={markdownCodePlugins()}
+      contentEditableClassName="!p-0"
+    />,
+  },
+};
+
+export function MarkdownBody({ source, content, linksAsText, options }: {
+  source: string;
+  content: string;
+  linksAsText?: boolean;
+  options?: Pick<Options, "components" | "remarkRehypeOptions" | "rehypePlugins">;
+}) {
+  return (
+    <MarkdownFallback key={source} source={source}>
+      <Markdown {...readOptions} {...options} components={options ? { ...readOptions.components, ...options.components } : readOptions.components}
+        disallowedElements={linksAsText ? ["img", "a"] : ["img"]} unwrapDisallowed>
+        {content}
+      </Markdown>
+    </MarkdownFallback>
+  );
+}
+
 export default function MarkdownRenderedContent(props: Props) {
   return <MarkdownReadOnly key={props.markdown} {...props} />;
 }
@@ -36,71 +101,41 @@ function MarkdownReadOnly(props: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const linkController = useRef<MarkdownLinkController | null>(null);
   const selectedLink = useRef<Omit<MarkdownLinkAction, "action"> | null>(null);
-  const [parseFailed, setParseFailed] = useState(false);
-  const content = useMemo(() => {
-    try {
-      return markdownForMdxEditor(props.markdown || "");
-    } catch {
-      return null;
-    }
-  }, [props.markdown]);
-  const plugins = useMemo(
-    () => [
-      headingsPlugin(),
-      listsPlugin(),
-      quotePlugin(),
-      props.linksAsText ? textLinksPlugin() : linkPlugin(),
-      ...(props.requireLinkModifier ? [
-        linkDialogPlugin(),
-        markdownLinkActionsPlugin({ onReady: controller => { linkController.current = controller; } }),
-      ] : []),
-      tablePlugin(),
-      thematicBreakPlugin(),
-      markdownShortcutPlugin(),
-      codeBlockPlugin({
-        defaultCodeBlockLanguage: "plaintext",
-      }),
-      codeMirrorPlugin({
-        codeMirrorExtensions: markdownCodeBlockExtensions,
-        codeBlockLanguages: {
-          plaintext: "Plain text",
-          bash: "Bash",
-          powershell: "PowerShell",
-          json: "JSON",
-          yaml: "YAML",
-          sql: "SQL",
-          javascript: "JavaScript",
-          typescript: "TypeScript",
-          python: "Python",
-          html: "HTML",
-          xml: "XML",
-          ini: "INI",
-        },
-      }),
-      strictMarkdownPlugin(),
-    ],
-    [props.requireLinkModifier, props.linksAsText],
-  );
+  const [previewAnchor, setPreviewAnchor] = useState<HTMLAnchorElement | null>(null);
+  const content = useMemo(() => prepareMarkdown(props.markdown), [props.markdown]);
+  const plugins = useMemo(() => previewAnchor ? [
+    linkPlugin(),
+    linkDialogPlugin(),
+    markdownLinkActionsPlugin({ onReady: controller => {
+      linkController.current = controller;
+      controller.preview(previewAnchor);
+    } }),
+  ] : [], [previewAnchor]);
 
   useEffect(() => {
-    if (!props.requireLinkModifier) return;
+    if (!previewAnchor) return;
+    const close = () => {
+      linkController.current?.close();
+      setPreviewAnchor(null);
+    };
     const outside = (event: PointerEvent) => {
       const target = event.target as Element;
       if (linkController.current?.containsPopup(target)) return;
       if (rootRef.current?.contains(target) && target.closest("a[href]")) return;
-      linkController.current?.close();
+      close();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") linkController.current?.close();
+      if (event.key === "Escape") close();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     return () => {
       linkController.current?.close();
+      linkController.current = null;
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [props.requireLinkModifier]);
+  }, [previewAnchor]);
 
   return (
     <div
@@ -123,7 +158,8 @@ function MarkdownReadOnly(props: Props) {
         const index = Array.from(root.querySelectorAll("[contenteditable] a[href]")).indexOf(link);
         if (index < 0) return;
         selectedLink.current = { index, url: link.getAttribute("href") || "" };
-        linkController.current?.preview(link);
+        if (linkController.current) linkController.current.preview(link);
+        else setPreviewAnchor(link);
       }}
       className={[
         "markdown-rendered-content rounded-2xl border border-border bg-card text-sm text-foreground shadow-sm",
@@ -143,10 +179,6 @@ function MarkdownReadOnly(props: Props) {
         .markdown-editor .mdxeditor [contenteditable],
         .markdown-rendered-content .mdxeditor [contenteditable] {
           color: inherit;
-        }
-
-        .dark .markdown-rendered-content [contenteditable="false"] code:not(pre code) > strong {
-          background-color: transparent;
         }
 
         .markdown-editor .mdxeditor-toolbar {
@@ -337,19 +369,22 @@ function MarkdownReadOnly(props: Props) {
       `}
     </style>
 
-      {parseFailed || content === null ? (
+      {content === null ? (
         <div className="whitespace-pre-wrap break-words px-4 py-3 text-sm text-foreground">
           {props.markdown}
         </div>
-      ) : <MDXEditor
-        markdown={content}
-        className={props.requireLinkModifier && !props.onEditLink ? "doko-link-readonly-locked" : undefined}
-        suppressHtmlProcessing
-        readOnly
-        plugins={plugins}
-        onError={() => setParseFailed(true)}
-        contentEditableClassName="px-4 py-3 text-sm text-foreground outline-none"
-      />}
+      ) : <>
+        <div contentEditable={false} className="p-3 [font-family:system-ui] [&_p]:whitespace-pre-wrap
+          [&_table]:w-full [&_table]:table-fixed [&_table]:text-base [&_th]:text-left
+          [&_:is(td,th)]:border [&_:is(td,th)]:border-border [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1">
+          <MarkdownBody source={props.markdown} content={content} linksAsText={props.linksAsText} />
+        </div>
+        {previewAnchor && createPortal(<MDXEditor
+          markdown="" readOnly suppressHtmlProcessing plugins={plugins}
+          className={props.onEditLink ? undefined : "doko-link-readonly-locked"}
+          contentEditableClassName="hidden"
+        />, document.body)}
+      </>}
     </div>
   );
 }

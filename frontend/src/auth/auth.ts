@@ -1,4 +1,5 @@
 import { clearListFilters } from "../utils/listViewSession";
+import { resetClientTabId } from "./clientTab";
 
 const SESSION_FLAG_KEY = "doko_session_present";
 const LEGACY_TOKEN_KEY = "token";
@@ -17,12 +18,14 @@ export function getToken() {
 
 export function setToken(_token: string) {
   clearListFilters();
+  resetClientTabId();
   localStorage.setItem(SESSION_FLAG_KEY, "1");
   localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 export function clearToken() {
   clearListFilters();
+  resetClientTabId();
   localStorage.removeItem(SESSION_FLAG_KEY);
   localStorage.removeItem(LEGACY_TOKEN_KEY);
 }

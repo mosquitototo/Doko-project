@@ -49,7 +49,8 @@
 }
 
 .markdown-editor [class*="_codeMirrorWrapper"],
-.markdown-rendered-content [class*="_codeMirrorWrapper"] {
+.markdown-rendered-content [class*="_codeMirrorWrapper"],
+.chat-message-content pre {
   --code-keyword: #7c3a9e;
   --code-string: #35651e;
   --code-number: #8e4b0f;
@@ -60,7 +61,8 @@
 }
 
 .dark .markdown-editor [class*="_codeMirrorWrapper"],
-.dark .markdown-rendered-content [class*="_codeMirrorWrapper"] {
+.dark .markdown-rendered-content [class*="_codeMirrorWrapper"],
+.dark .chat-message-content pre {
   --code-keyword: #d9a0eb;
   --code-string: #b7d99d;
   --code-number: #e7b785;

@@ -9,6 +9,12 @@ import * as markdownEditorHelpers from "../src/components/ui/markdownForEditor.t
 
 const { markdownForMdxEditor } = markdownEditorHelpers;
 
+test("deeply nested input falls back to plain text without breaking subsequent Markdown", () => {
+  const { prepareMarkdown } = markdownEditorHelpers;
+  assert.equal(prepareMarkdown("> ".repeat(512) + "raw"), null);
+  assert.equal(prepareMarkdown("----------\n\n## Next"), "----------\n\n## Next");
+});
+
 test("external clearing is applied even while focus is retained after submission", () => {
   const defer = markdownEditorHelpers.shouldDeferMarkdownSync;
   assert.equal(defer("", "Submitted comment", true), false);

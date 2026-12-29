@@ -50,7 +50,7 @@ python-dotenv==1.2.3
 redis==8.1.0
 requests==2.34.2
 six==1.17.0
-sqlparse==0.6.0
+sqlparse==0.6.1
 stack-data==0.6.3
 tinycss2==1.5.1
 tinyhtml5==2.1.0

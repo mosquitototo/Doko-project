@@ -57,16 +57,21 @@ class ChatSessionListCreateView(APIView):
                 "results": ChatSessionSerializer(items[:50], many=True, context={"summary_only": True}).data,
                 "next_offset": offset + 50 if len(items) > 50 else None,
             })
+        sessions = ChatSession.objects.filter(user=request.user, is_archived=False)
+        tab_id = request.query_params.get("client_tab_id")
+        limit = 50
+        if request.query_params.get("surface") == "contextual" and tab_id:
+            sessions = sessions.filter(surface="contextual", client_tab_id=tab_id, page_type="global", object_id="", customer_id="")
+            limit = 1
         qs = (
-            ChatSession.objects.filter(user=request.user, is_archived=False)
-            .prefetch_related(
+            sessions.prefetch_related(
                 Prefetch(
                     "runs",
                     queryset=ChatRun.objects.filter(status__in=["queued", "running"]).order_by("-created_at"),
                     to_attr="active_chat_runs",
                 )
             )
-            .order_by("-updated_at")[:50]
+            .order_by("-updated_at")[:limit]
         )
         return Response(ChatSessionSerializer(qs, many=True).data)
 

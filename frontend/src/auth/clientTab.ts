@@ -18,3 +18,9 @@ export function getClientTabId(): string {
 export function makeRequestId(): string {
   return makeId();
 }
+
+export function resetClientTabId() {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {}
+}

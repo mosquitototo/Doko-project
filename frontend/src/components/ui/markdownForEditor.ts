@@ -23,6 +23,14 @@ export function shouldDeferMarkdownSync(nextValue: string, lastValue: string, fo
   return focused && !(nextValue === "" && lastValue !== "");
 }
 
+export function prepareMarkdown(value: string) {
+  try {
+    return markdownForMdxEditor(value);
+  } catch {
+    return null;
+  }
+}
+
 export function markdownForMdxEditor(value: string) {
   const source = String(value || "");
   const tree = fromMarkdown(source, {
@@ -35,7 +43,8 @@ export function markdownForMdxEditor(value: string) {
     type: string;
     position?: { start: { offset?: number }; end: { offset?: number } };
     children?: typeof tree.children;
-  }) {
+  }, depth = 0) {
+    if (depth > 128) throw new RangeError("Markdown nesting too deep");
     if (!allowedMarkdownNodes.has(node.type)) {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
@@ -48,7 +57,7 @@ export function markdownForMdxEditor(value: string) {
       }
       return;
     }
-    node.children?.forEach(visit);
+    node.children?.forEach(child => visit(child, depth + 1));
   }
 
   visit(tree);

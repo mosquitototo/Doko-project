@@ -10,11 +10,11 @@ import {
   ChatSession,
   createChatRun,
   createChatSession,
-  fetchChatRun,
   listDedicatedChatSessions,
   fetchChatSession,
   cancelChatRun,
   orderChatMessages,
+  withChatResponse,
 } from "../api/chat";
 import { getClientTabId, makeRequestId } from "../auth/clientTab";
 import {
@@ -23,7 +23,9 @@ import {
   ClearButton,
   NewGenButton,
 } from "../components/ui/IconButton";
-import ChatMessageContent from "../components/chat/ChatMessageContent";
+import { useChatRunPolling } from "../components/chat/useChatRunPolling";
+import { ChatBubble, RunThinkingBlock } from "../components/chat/ChatMessageContent";
+import { useChatScroll } from "../components/chat/useChatScroll";
 
 function PollingStatus({ run }: { run: ChatRun | null }) {
   if (!run) return null;
@@ -57,85 +59,6 @@ function PollingStatus({ run }: { run: ChatRun | null }) {
 }
 
 
-function RunThinkingBlock({ run }: { run: ChatRun | null }) {
-  if (!run || !["queued", "running"].includes(run.status)) return null;
-
-  const progress = (run.provider_execution as any)?.ui_progress || {};
-  const label = run.cancel_requested
-    ? "Cancel in progress…"
-    : progress.label || "Thinking…";
-  const preview = String(progress.preview || "").trim();
-
-  return (
-    <div className="flex justify-start">
-      <div className="max-w-[82%] min-w-0">
-        <details className="rounded-[24px] border border-border bg-card px-4 py-3 text-sm shadow-sm">
-          <summary className="cursor-pointer list-none">
-            <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
-              {label}
-            </span>
-          </summary>
-          <div className="mt-3 whitespace-pre-wrap break-words border-t border-border pt-3 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-            {preview || "No preview available. This is not streaming."}
-          </div>
-        </details>
-      </div>
-    </div>
-  );
-}
-
-
-function MessageBubble({
-  message,
-}: {
-  message: ChatMessage;
-}) {
-  const isUser = message.role === "user";
-
-  return (
-    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
-      <div className="max-w-[82%] min-w-0">
-        <div
-          className={[
-            "min-w-0 overflow-hidden rounded-[24px] px-4 py-3 shadow-sm",
-            isUser
-              ? "bg-foreground text-background"
-              : "border border-border bg-card text-foreground",
-          ].join(" ")}
-        >
-          {isUser ? (
-            <div className="whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">
-              {message.content}
-            </div>
-          ) : (
-            <ChatMessageContent html={message.content} />
-          )}
-
-          <div
-            className={[
-              "mt-3 flex items-center justify-between gap-3 text-[11px]",
-              isUser ? "text-background/70" : "text-muted-foreground",
-            ].join(" ")}
-          >
-            <span>
-              {new Date(message.created_at).toLocaleString()}
-            </span>
-
-            {!isUser ? (
-              <CopyButton
-                type="button"
-                onClick={() => void navigator.clipboard.writeText(message.content)}
-                title="Copy response"
-              />
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function ChatbotPage() {
   const toast = useToast();
   const me = useMe();
@@ -148,10 +71,6 @@ export default function ChatbotPage() {
   const [prompt, setPrompt] = useState("");
   const [run, setRun] = useState<ChatRun | null>(null);
   const [busy, setBusy] = useState(false);
-  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
-  const messagesContentRef = useRef<HTMLDivElement | null>(null);
-  const followOutput = useRef(true);
-  const lastScrollTop = useRef(0);
   const [clearing, setClearing] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -164,7 +83,6 @@ export default function ChatbotPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const selectionVersion = useRef(0);
   const drafts = useRef<Record<string, string>>({});
-  const preserveScroll = useRef(false);
 
   function startRenaming(item: ChatSession) {
     editingTitleId.current = item.id;
@@ -190,8 +108,6 @@ export default function ChatbotPage() {
   async function selectConversation(id: string) {
     if (busy || clearing || loading) return;
     if (id === activeSession?.id) return;
-    followOutput.current = true;
-    lastScrollTop.current = 0;
     if (activeSession) drafts.current[activeSession.id] = prompt;
     const version = ++selectionVersion.current;
     setLoading(true);
@@ -212,8 +128,6 @@ export default function ChatbotPage() {
 
   async function newConversation() {
     if (busy || clearing || loading) return;
-    followOutput.current = true;
-    lastScrollTop.current = 0;
     if (activeSession) drafts.current[activeSession.id] = prompt;
     const version = ++selectionVersion.current;
     const previousRun = run;
@@ -257,16 +171,15 @@ export default function ChatbotPage() {
 
   async function loadOlderMessages() {
     if (!activeSession?.older_cursor || loadingOlder) return;
-    followOutput.current = false;
+    scroll.following.current = false;
     const version = selectionVersion.current;
     setLoadingOlder(true);
     try {
       const page = await fetchChatSession(activeSession.id, activeSession.older_cursor);
       if (version !== selectionVersion.current) return;
-      const element = messagesScrollRef.current;
+      const element = scroll.scrollRef.current;
       const oldHeight = element?.scrollHeight || 0;
       const oldTop = element?.scrollTop || 0;
-      preserveScroll.current = true;
       setActiveSession(prev => prev && prev.id === page.id ? { ...prev, older_cursor: page.older_cursor, messages: [...(page.messages || []).filter(item => !prev.messages?.some(existing => existing.id === item.id)), ...(prev.messages || [])] } : prev);
       requestAnimationFrame(() => {
         if (element && version === selectionVersion.current) element.scrollTop = oldTop + element.scrollHeight - oldHeight;
@@ -278,32 +191,13 @@ export default function ChatbotPage() {
     }
   }
 
-  const displayMessages = useMemo(() => {
-    const baseMessages = [...(activeSession?.messages || [])];
-
-    if (
-      run?.status === "completed" &&
-      run.response_text &&
-      !baseMessages.some(
-        (message) =>
-          message.role === "assistant" &&
-          message.metadata?.run_id === run.id
-      )
-    ) {
-      baseMessages.push({
-        id: `run-${run.id}`,
-        role: "assistant",
-        content: run.response_text,
-        created_at:
-          run.completed_at || run.created_at || new Date().toISOString(),
-        metadata: { run_id: run.id, request_id: run.request_id },
-      });
-    }
-
-    return orderChatMessages(baseMessages);
-  }, [activeSession?.messages, run]);
+  const displayMessages = useMemo(
+    () => orderChatMessages(withChatResponse(activeSession?.messages ?? [], run)),
+    [activeSession?.messages, run]
+  );
 
 
+  const scroll = useChatScroll(activeSession?.id, displayMessages.at(-1));
   const isGenerating =
     busy ||
     run?.status === "queued" ||
@@ -319,7 +213,6 @@ export default function ChatbotPage() {
     drafts.current = {};
     editingTitleId.current = null;
     setEditingTitle(null);
-    followOutput.current = true;
     setLoading(true);
     void (async () => {
       if (!canUseChat) { setLoading(false); return; }
@@ -348,68 +241,7 @@ export default function ChatbotPage() {
     return () => { selectionVersion.current++; };
   }, [clientTabId, toast, me?.id, canUseChat]);
 
-  useEffect(() => {
-    if (!run || (run.status !== "queued" && run.status !== "running")) return;
-
-    let stopped = false;
-    const version = selectionVersion.current;
-    let timer: number | undefined;
-
-    const poll = async () => {
-      try {
-        const refreshed = await fetchChatRun(run.id);
-        if (stopped || version !== selectionVersion.current) return;
-        setRun(refreshed);
-
-        if (
-          refreshed.status === "completed" &&
-          refreshed.response_text
-        ) {
-          setActiveSession((prev) => {
-            if (!prev) return prev;
-
-            const alreadyExists = (prev.messages || []).some(
-              (m) => m.role === "assistant" && m.metadata?.run_id === refreshed.id
-            );
-            if (alreadyExists) return prev;
-
-            const assistantMessage: ChatMessage = {
-              id: `run-${refreshed.id}`,
-              role: "assistant",
-              content: refreshed.response_text,
-              created_at: refreshed.completed_at || new Date().toISOString(),
-              metadata: {
-                run_id: refreshed.id,
-                request_id: refreshed.request_id,
-              },
-            };
-
-            return {
-              ...prev,
-              messages: [...(prev.messages || []), assistantMessage],
-            };
-          });
-        }
-
-        if (["completed", "failed", "cancelled"].includes(refreshed.status)) {
-          return;
-        }
-      } catch {
-        return;
-      }
-
-      if (!stopped) {
-        timer = window.setTimeout(poll, 1500);
-      }
-    };
-
-    timer = window.setTimeout(poll, 1500);
-
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [run?.id, run?.status]);
+  const trackingError = useChatRunPolling(run, setRun, activeSession?.id, setActiveSession);
 
   async function handleClearConversation() {
     if (!activeSession || clearing || isGenerating) return;
@@ -448,30 +280,6 @@ export default function ChatbotPage() {
     }
   }
 
-  useEffect(() => {
-    if (preserveScroll.current) { preserveScroll.current = false; return; }
-    const element = messagesScrollRef.current;
-    if (element && followOutput.current) {
-      element.scrollTop = element.scrollHeight;
-      lastScrollTop.current = element.scrollTop;
-    }
-  }, [activeSession?.id, displayMessages.length, run?.error_message, run?.status]);
-
-  useEffect(() => {
-    const element = messagesScrollRef.current;
-    const content = messagesContentRef.current;
-    if (!element || !content) return;
-    const observer = new ResizeObserver(() => {
-      if (followOutput.current) {
-        element.scrollTop = element.scrollHeight;
-        lastScrollTop.current = element.scrollTop;
-      }
-    });
-    observer.observe(content);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [canUseChat]);
-
   function handlePromptKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -483,7 +291,6 @@ export default function ChatbotPage() {
 
   async function handleSend() {
     if (!activeSession || !prompt.trim() || !canUseChatLlm || isGenerating || loading || clearing) return;
-    followOutput.current = true;
     const version = selectionVersion.current;
 
     const message = prompt.trim();
@@ -588,7 +395,7 @@ export default function ChatbotPage() {
 
     try {
       const cancelled = await cancelChatRun(run.id);
-      if (version === selectionVersion.current) setRun(cancelled);
+      if (version === selectionVersion.current) setRun(current => current?.id === run.id && (current.status === "queued" || current.status === "running") ? cancelled : current);
     } catch (e: any) {
       if (version !== selectionVersion.current) return;
       toast.push({
@@ -649,13 +456,9 @@ export default function ChatbotPage() {
           {nextOffset !== null ? <button type="button" className="shrink-0 text-xs text-muted-foreground hover:text-foreground" disabled={loadingList} onClick={() => void loadMoreConversations()}>{loadingList ? "Loading…" : "More conversations"}</button> : null}
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-          <div ref={messagesScrollRef} onScroll={event => {
-            const element = event.currentTarget;
-            if (element.scrollHeight - element.clientHeight - element.scrollTop <= 32) followOutput.current = true;
-            else if (element.scrollTop < lastScrollTop.current) followOutput.current = false;
-            lastScrollTop.current = element.scrollTop;
-          }} aria-label="Conversation messages" className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-border bg-background p-3 sm:p-4">
-              <div ref={messagesContentRef} className="space-y-4">
+          <div className="relative min-h-0 flex-1">
+            <div ref={scroll.scrollRef} onScroll={scroll.onScroll} aria-label="Conversation messages" className="h-full overflow-y-auto rounded-2xl border border-border bg-background p-3 sm:p-4">
+              <div ref={scroll.contentRef} className="space-y-4">
                 {activeSession?.older_cursor ? <button type="button" className="text-xs text-muted-foreground hover:text-foreground" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? "Loading…" : "Older messages"}</button> : null}
                 {displayMessages.length === 0 ? (
                   <div className="flex items-center justify-center px-4 py-8 text-center">
@@ -669,12 +472,19 @@ export default function ChatbotPage() {
                     </div>
                   </div>
                 ) : (
-                  displayMessages.map((message) => (
-                    <MessageBubble key={message.id} message={message} />
+                  displayMessages.map((message, index) => (
+                    <ChatBubble key={message.id} message={message} last={index === displayMessages.length - 1}>
+                      <div className={`mt-2 flex items-center justify-between gap-3 text-[11px] ${message.role === "user" ? "text-background/70" : "text-muted-foreground"}`}>
+                        <span>{new Date(message.created_at).toLocaleString()}</span>
+                        {message.role !== "user" && (
+                          <CopyButton type="button" onClick={() => void navigator.clipboard.writeText(message.content)} title="Copy response" />
+                        )}
+                      </div>
+                    </ChatBubble>
                   ))
                 )}
 
-                {isGenerating ? <RunThinkingBlock run={run} /> : null}
+                {trackingError ?? (isGenerating ? <RunThinkingBlock run={run} /> : null)}
 
                 {run?.error_message ? (
                   <div className="rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-400">
@@ -683,6 +493,8 @@ export default function ChatbotPage() {
                 ) : null}
 
               </div>
+            </div>
+            {scroll.jumpButton}
           </div>
 
           <div className="shrink-0 p-1">

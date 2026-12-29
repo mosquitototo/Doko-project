@@ -1,43 +1,78 @@
+import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import test from "node:test";
-import { Realm } from "@mdxeditor/gurx";
-import { createEditor, $getRoot } from "lexical";
-import { corePlugin, codeBlockPlugin, codeMirrorPlugin, codeBlockEditorDescriptors$, importMarkdownToLexical, importVisitors$, syntaxExtensions$, mdastExtensions$, usedLexicalNodes$ } from "@mdxeditor/editor";
-import { textLinksPlugin } from "../src/components/ui/markdownLinks.ts";
-import { markdownForMdxEditor } from "../src/components/ui/markdownForEditor.ts";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
 
-function render(markdown) {
-  const realm = new Realm();
-  for (const plugin of [corePlugin({ suppressHtmlProcessing: true }), codeBlockPlugin(), codeMirrorPlugin(), textLinksPlugin()]) plugin.init(realm);
-  const editor = createEditor({ nodes: realm.getValue(usedLexicalNodes$), onError: error => { throw error; } });
-  editor.update(() => importMarkdownToLexical({
-    root: $getRoot(), markdown: markdownForMdxEditor(markdown),
-    visitors: realm.getValue(importVisitors$), syntaxExtensions: realm.getValue(syntaxExtensions$),
-    mdastExtensions: realm.getValue(mdastExtensions$), jsxComponentDescriptors: [], jsxIsAvailable: false,
-    codeBlockEditorDescriptors: realm.getValue(codeBlockEditorDescriptors$),
-  }), { discrete: true });
-  return editor.getEditorState().read(() => ({ text: $getRoot().getTextContent(), children: $getRoot().getChildren().map(node => ({ type: node.getType(), code: node.getCode?.(), children: node.getChildren?.().map(child => ({ type: child.getType(), text: child.getTextContent(), bold: child.hasFormat?.("bold"), code: child.hasFormat?.("code") })) })) }));
+let server, View;
+
+before(async () => {
+  server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", optimizeDeps: { noDiscovery: true, include: [] } });
+  View = (await server.ssrLoadModule("/src/components/ui/MarkdownRenderedContent.tsx")).default;
+});
+
+after(async () => { await server.close(); });
+
+function render(markdown, linksAsText = false) {
+  return renderToStaticMarkup(React.createElement(View, { markdown, linksAsText, requireLinkModifier: !linksAsText })).replace(/<style>[^]*?<\/style>/g, "");
 }
 
+test("shared Markdown preserves headings, lists, combined formats and literal evidence", () => {
+  const markdown = [
+    "----------", "", "# Heading", "## Subheading", "", "- List", "", "1. Item", "",
+    "***`mixed`*** ~~removed~~", "next line", "",
+    "<script>raw</script>", "", "![image](https://example.org/i.png)",
+    '<a href="https://example.org/hidden">text</a>', "",
+    "[unsafe](javascript:bad) [safe](https://example.org) www.example.org [www.test](http://www.test.org)", "",
+    "| first | second |", "| --- | --- |", "| **bold** | *italic* |",
+  ].join("\n");
+  const html = render(markdown);
+  assert.match(html, /<hr\s*\/>/);
+  assert.match(html, /<h1>Heading<\/h1>/);
+  assert.match(html, /<h2>Subheading<\/h2>/);
+  assert.match(html, /<ul>\s*<li>List<\/li>/);
+  assert.match(html, /<ol>\s*<li>Item<\/li>/);
+  assert.match(html, /<em><strong><code>mixed<\/code><\/strong><\/em>/);
+  assert.match(html, /<del>removed<\/del>/);
+  assert.match(html, /&lt;script&gt;raw&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script|<img|href="javascript:/i);
+  assert.match(html, /href="https:\/\/example.org"/);
+  assert.match(html, /href="https:\/\/www.example.org"/);
+  assert.match(html, /href="http:\/\/www.test.org"/);
+  assert.equal(html.match(/<a /g)?.length, 4);
+  assert.match(html, /<td[^>]*><strong>bold<\/strong>/);
+  assert.match(html, /<td[^>]*><em>italic<\/em>/);
+});
+
+test("Markdown checklists preserve completed and pending states without enabling HTML inputs", () => {
+  const html = render("- [x] done\n- [ ] pending\n\n<input type=\"text\">");
+  assert.match(html, /<input[^>]*disabled[^>]*checked[^>]*\/> done/);
+  assert.match(html, /<input[^>]*disabled[^>]*\/> pending/);
+  assert.match(html, /&lt;input/);
+});
+
 test("Catbot link labels are ordinary text and retain their Markdown formatting", () => {
-  const result = render("[**Example label**](https://example.com)");
-  assert.equal(result.text, "Example label");
-  assert.deepEqual(result.children[0].children, [{ type: "text", text: "Example label", bold: true, code: false }]);
+  const html = render("[**Example label**](https://example.com)", true);
+  assert.match(html, /<strong>Example label<\/strong>/);
+  assert.doesNotMatch(html, /<a |https:/);
 });
 
 test("Catbot bare URLs and angle-bracket links have no link node", () => {
   for (const markdown of ["https://example.com", "<https://example.com>"]) {
-    const result = render(markdown);
-    assert.equal(result.text, "https://example.com");
-    assert.equal(result.children[0].children[0].type, "text");
+    const html = render(markdown, true);
+    assert.match(html, /https:\/\/example\.com/);
+    assert.doesNotMatch(html, /<a /);
   }
 });
 
-test("Catbot URL rendering does not rewrite inline or fenced code", () => {
-  const inline = render("`[literal](https://example.com)`");
-  assert.equal(inline.text, "[literal](https://example.com)");
-  assert.equal(inline.children[0].children[0].code, true);
-  const fenced = render("```text\n[literal](https://example.com)\n```");
-  assert.equal(fenced.children[0].type, "codeblock");
-  assert.equal(fenced.children[0].code, "[literal](https://example.com)");
+test("Catbot URL rendering does not rewrite inline code", () => {
+  const html = render("`[literal](https://example.com)`", true);
+  assert.match(html, /<code>\[literal\]\(https:\/\/example\.com\)<\/code>/);
+});
+
+test("malformed Markdown remains readable and deeply nested markup stays literal", () => {
+  assert.match(render("**unfinished\n[broken](foo"), /\*\*unfinished\n\[broken\]\(foo/);
+  const html = render("> ".repeat(512) + "<script>raw</script>");
+  assert.match(html, /&lt;script&gt;raw&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script|<blockquote/);
 });

@@ -1,20 +1,8 @@
-import { activeEditor$, addImportVisitor$, currentSelection$, editorRootElementRef$, getNodeRectangle, linkDialogState$, openLinkEditDialog$, realmPlugin } from "@mdxeditor/editor";
+import { activeEditor$, currentSelection$, editorRootElementRef$, linkDialogState$, openLinkEditDialog$, realmPlugin } from "@mdxeditor/editor";
 import { $getNearestNodeFromDOMNode, $getSelection, getNearestEditorFromDOMNode } from "lexical";
 import { $isLinkNode, TOGGLE_LINK_COMMAND } from "@lexical/link";
 
 export type MarkdownLinkAction = { index: number; url: string; action: "edit" | "remove" };
-
-export const textLinksPlugin = realmPlugin({
-  init(realm) {
-    realm.pub(addImportVisitor$, {
-      testNode: "link",
-      priority: 100,
-      visitNode({ mdastNode, lexicalParent, actions }) {
-        if (mdastNode.type === "link") actions.visitChildren(mdastNode, lexicalParent);
-      },
-    });
-  },
-});
 
 export type MarkdownLinkController = {
   preview: (anchor: HTMLAnchorElement) => void;
@@ -37,21 +25,12 @@ export const markdownLinkActionsPlugin = realmPlugin<{
         return !!realm.getValue(editorRootElementRef$)?.current?.contains(target);
       },
       preview(anchor) {
-        const editor = getNearestEditorFromDOMNode(anchor);
-        if (!editor) return;
-        const preview = editor.read(() => {
-          let node = $getNearestNodeFromDOMNode(anchor);
-          while (node && !$isLinkNode(node)) node = node.getParent();
-          if (!$isLinkNode(node)) return null;
-          return {
-            type: "preview" as const, url: node.getURL(), href: node.sanitizeUrl(node.getURL()),
-            linkNodeKey: node.getKey(), title: node.getTitle() ?? "",
-          };
-        });
-        if (!preview) return;
+        const preview = {
+          type: "preview" as const, url: anchor.getAttribute("href") || "", href: anchor.href,
+          linkNodeKey: "", title: anchor.title,
+        };
         restorePreview = () => {
-          const rectangle = getNodeRectangle(editor, preview.linkNodeKey);
-          if (anchor.isConnected && rectangle) realm.pub(linkDialogState$, { ...preview, rectangle });
+          if (anchor.isConnected) realm.pub(linkDialogState$, { ...preview, rectangle: anchor.getBoundingClientRect() });
           else restorePreview = null;
         };
         cancelAnimationFrame(previewFrame);

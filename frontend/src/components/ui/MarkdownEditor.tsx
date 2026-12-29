@@ -11,8 +11,6 @@ import {
   Separator,
   StrikeThroughSupSubToggles,
   UndoRedo,
-  codeBlockPlugin,
-  codeMirrorPlugin,
   headingsPlugin,
   linkPlugin,
   linkDialogPlugin,
@@ -26,12 +24,13 @@ import {
 } from "@mdxeditor/editor";
 import "@mdxeditor/editor/style.css";
 import "./markdownCodeBlocks.css";
-import { markdownCodeBlockExtensions } from "./markdownCodeBlocks";
+import "./markdownTypography.css";
+import { markdownCodePlugins } from "./markdownCodeBlocks";
 import { strictMarkdownPlugin } from "./strictMarkdownPlugin";
 import { markdownLinkActionsPlugin, type MarkdownLinkAction, type MarkdownLinkController } from "./markdownLinks";
 import "./markdownLinks.css";
 import {
-  markdownForMdxEditor,
+  prepareMarkdown,
   shouldOpenMarkdownEditorLink,
   shouldDeferMarkdownSync,
 } from "./markdownForEditor";
@@ -61,6 +60,7 @@ export default function MarkdownEditor(props: Props) {
   const parseFailureScheduledRef = useRef(false);
   const [editorReady, setEditorReady] = useState(false);
   const [parseFailed, setParseFailed] = useState(false);
+  const content = useMemo(() => parseFailed ? null : prepareMarkdown(props.value), [parseFailed, props.value]);
   const [toolbarVisible, setToolbarVisible] = useState(false);
 
   const attachEditor = useCallback((editor: MDXEditorMethods | null) => {
@@ -83,26 +83,7 @@ export default function MarkdownEditor(props: Props) {
       tablePlugin(),
       thematicBreakPlugin(),
       markdownShortcutPlugin(),
-      codeBlockPlugin({
-        defaultCodeBlockLanguage: "plaintext",
-      }),
-      codeMirrorPlugin({
-        codeMirrorExtensions: markdownCodeBlockExtensions,
-        codeBlockLanguages: {
-          plaintext: "Plain text",
-          bash: "Bash",
-          powershell: "PowerShell",
-          json: "JSON",
-          yaml: "YAML",
-          sql: "SQL",
-          javascript: "JavaScript",
-          typescript: "TypeScript",
-          python: "Python",
-          html: "HTML",
-          xml: "XML",
-          ini: "INI",
-        },
-      }),
+      ...markdownCodePlugins(),
       toolbarPlugin({
         toolbarContents: () => (
           <>
@@ -139,7 +120,7 @@ export default function MarkdownEditor(props: Props) {
       focusedRef.current || !!(root && activeElement && root.contains(activeElement)),
     )) return;
 
-    if (!editor) return;
+    if (!editor || content === null) return;
 
     if (
       synchronizedEditorRef.current !== editor ||
@@ -147,7 +128,7 @@ export default function MarkdownEditor(props: Props) {
     ) {
       applyingExternalValueRef.current = true;
       lastValueRef.current = nextValue;
-      editor.setMarkdown(markdownForMdxEditor(nextValue));
+      editor.setMarkdown(content);
       synchronizedEditorRef.current = editor;
 
       const frame = window.requestAnimationFrame(() => {
@@ -161,7 +142,7 @@ export default function MarkdownEditor(props: Props) {
     }
 
     applyingExternalValueRef.current = false;
-  }, [editorReady, props.value]);
+  }, [editorReady, props.value, content]);
 
   useEffect(() => {
     const request = props.initialLinkAction;
@@ -276,131 +257,6 @@ export default function MarkdownEditor(props: Props) {
         .markdown-editor .mdxeditor [contenteditable],
         .markdown-rendered-content .mdxeditor [contenteditable] {
           color: inherit;
-        }
-
-        .markdown-editor ul,
-        .markdown-rendered-content ul {
-          list-style-type: disc;
-          padding-left: 1.5rem;
-          margin-top: 0.5rem;
-          margin-bottom: 0.5rem;
-        }
-
-        .markdown-editor ol,
-        .markdown-rendered-content ol {
-          list-style-type: decimal;
-          padding-left: 1.5rem;
-          margin-top: 0.5rem;
-          margin-bottom: 0.5rem;
-        }
-
-        .markdown-editor li,
-        .markdown-rendered-content li {
-          display: list-item;
-          margin-top: 0.25rem;
-          margin-bottom: 0.25rem;
-        }
-
-        .markdown-editor li > p,
-        .markdown-rendered-content li > p {
-          margin: 0;
-        }
-
-        .markdown-editor ul ul,
-        .markdown-rendered-content ul ul {
-          list-style-type: circle;
-        }
-
-        .markdown-editor ul ul ul,
-        .markdown-rendered-content ul ul ul {
-          list-style-type: square;
-        }
-
-        .markdown-editor ol ol,
-        .markdown-rendered-content ol ol {
-          list-style-type: lower-alpha;
-        }
-
-        .markdown-editor ol ol ol,
-        .markdown-rendered-content ol ol ol {
-          list-style-type: lower-roman;
-        }
-
-        .markdown-editor h1,
-        .markdown-rendered-content h1 {
-          display: block;
-          font-size: 1.875rem;
-          line-height: 2.25rem;
-          font-weight: 700;
-          margin-top: 1rem;
-          margin-bottom: 0.75rem;
-          color: hsl(var(--foreground));
-        }
-
-        .markdown-editor h2,
-        .markdown-rendered-content h2 {
-          display: block;
-          font-size: 1.5rem;
-          line-height: 2rem;
-          font-weight: 700;
-          margin-top: 0.875rem;
-          margin-bottom: 0.625rem;
-          color: hsl(var(--foreground));
-        }
-
-        .markdown-editor h3,
-        .markdown-rendered-content h3 {
-          display: block;
-          font-size: 1.25rem;
-          line-height: 1.75rem;
-          font-weight: 650;
-          margin-top: 0.75rem;
-          margin-bottom: 0.5rem;
-          color: hsl(var(--foreground));
-        }
-
-        .markdown-editor h4,
-        .markdown-rendered-content h4,
-        .markdown-editor h5,
-        .markdown-rendered-content h5,
-        .markdown-editor h6,
-        .markdown-rendered-content h6 {
-          display: block;
-          font-size: 1rem;
-          line-height: 1.5rem;
-          font-weight: 650;
-          margin-top: 0.625rem;
-          margin-bottom: 0.375rem;
-          color: hsl(var(--foreground));
-        }
-
-        .markdown-editor h1:first-child,
-        .markdown-editor h2:first-child,
-        .markdown-editor h3:first-child,
-        .markdown-rendered-content h1:first-child,
-        .markdown-rendered-content h2:first-child,
-        .markdown-rendered-content h3:first-child {
-          margin-top: 0;
-        }
-
-        .markdown-editor a,
-        .markdown-rendered-content a {
-          color: hsl(var(--primary)) !important;
-          text-decoration-line: underline;
-          text-decoration-thickness: 1px;
-          text-underline-offset: 3px;
-          cursor: pointer;
-        }
-
-        .markdown-editor a:hover,
-        .markdown-rendered-content a:hover {
-          color: hsl(var(--primary)) !important;
-          text-decoration-thickness: 2px;
-        }
-
-        .markdown-editor a code,
-        .markdown-rendered-content a code {
-          color: hsl(var(--primary)) !important;
         }
 
         .markdown-editor .mdxeditor-toolbar {
@@ -537,7 +393,7 @@ export default function MarkdownEditor(props: Props) {
           color: hsl(var(--foreground)) !important;
         }
 
-        .dark .markdown-editor [contenteditable="true"] code:not(pre code) > strong {
+        .dark .markdown-editor [contenteditable="true"] code:not(pre code) > :is(strong, em) {
           background-color: transparent;
         }
 
@@ -872,13 +728,14 @@ export default function MarkdownEditor(props: Props) {
       `}
     </style>
 
-      {parseFailed ? (
+      {content === null ? (
         <textarea
           value={props.value || ""}
           readOnly={!!props.disabled}
           placeholder={props.placeholder}
           onChange={(event) => {
             const nextValue = event.target.value;
+            setParseFailed(true);
             failedValueRef.current = nextValue;
             lastValueRef.current = nextValue;
             props.onChange(nextValue);
@@ -888,7 +745,7 @@ export default function MarkdownEditor(props: Props) {
       ) : (
         <MDXEditor
           ref={attachEditor}
-          markdown={markdownForMdxEditor(props.value || "")}
+          markdown={content}
           suppressHtmlProcessing
           readOnly={!!props.disabled}
           placeholder={props.placeholder}
